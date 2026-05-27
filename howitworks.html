@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>/handoff — how it works</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #faf9f6;
+    --fg: #1a1a1a;
+    --muted: #6b6b6b;
+    --line: #e3e2dc;
+    --accent: #2d7a4f;
+    --accent-soft: #e6f0ea;
+    --warn: #b85c00;
+    --warn-soft: #fdf2e3;
+    --code-bg: #f1efe8;
+    --card: #ffffff;
+    --zone-healthy: #3a8a5c;
+    --zone-caution: #b8851e;
+    --zone-degraded: #a83a1e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    line-height: 1.55;
+    padding: 56px 32px 64px;
+    max-width: 920px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 32px;
+    letter-spacing: -0.02em;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  h1 code {
+    background: none;
+    padding: 0;
+    font-size: 32px;
+    color: var(--accent);
+  }
+  .sub {
+    color: var(--muted);
+    font-size: 15px;
+    margin-bottom: 32px;
+  }
+  h2 {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    margin: 44px 0 14px;
+    font-weight: 600;
+  }
+  code, pre, .mono {
+    font-family: "SF Mono", "JetBrains Mono", Menlo, ui-monospace, monospace;
+  }
+  code {
+    background: var(--code-bg);
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 13px;
+  }
+  .problem {
+    background: var(--warn-soft);
+    border-left: 3px solid var(--warn);
+    padding: 16px 20px;
+    border-radius: 4px;
+    font-size: 14.5px;
+    line-height: 1.6;
+    margin-bottom: 28px;
+  }
+  .problem strong { color: var(--warn); font-weight: 600; }
+  .problem em { font-style: italic; }
+
+  /* 3-pill comparison — /compact vs /clear vs /handoff */
+  .compare {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-bottom: 36px;
+  }
+  .compare-pill {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px 18px;
+    position: relative;
+  }
+  .compare-pill .compare-cmd {
+    font-family: "SF Mono", "JetBrains Mono", Menlo, monospace;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .compare-pill .compare-desc {
+    font-size: 12.5px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .compare-pill.optimal {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+  .compare-pill.optimal .compare-cmd {
+    color: var(--accent);
+  }
+  .compare-pill.optimal .compare-desc {
+    color: var(--accent);
+    opacity: 0.85;
+  }
+  /* Context-fill gauge — animated /handoff loop */
+  .gauge-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 22px 24px 20px;
+    margin-bottom: 16px;
+  }
+  .gauge-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    font-weight: 600;
+    margin-bottom: 18px;
+  }
+  .gauge-bar {
+    position: relative;
+    height: 16px;
+    border-radius: 8px;
+    background: var(--code-bg);
+    overflow: hidden;
+  }
+  .gauge-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    height: 100%;
+    width: 3%;
+    background-color: var(--zone-healthy);
+    border-radius: 0;
+    animation: contextLoop 8s infinite ease-in-out;
+  }
+  .gauge-ticks {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 10px;
+    font-family: "SF Mono", "JetBrains Mono", Menlo, monospace;
+    font-size: 11px;
+    color: var(--muted);
+    position: relative;
+  }
+  .gauge-tick { position: relative; }
+  .gauge-tick.t50 { position: absolute; left: 50%; transform: translateX(-50%); }
+  .gauge-actions {
+    position: relative;
+    height: 24px;
+    margin-top: 20px;
+  }
+  .gauge-action {
+    position: absolute;
+    left: 50%;
+    font-size: 13px;
+    color: var(--fg);
+    white-space: nowrap;
+    opacity: 0;
+    transform: translateX(-50%) translateY(4px);
+    pointer-events: none;
+  }
+  .gauge-action code {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 3px;
+    font-size: 12.5px;
+  }
+  .handoff-label { animation: handoffFlash 8s infinite ease-in-out; }
+  .clear-label   { animation: clearFlash   8s infinite ease-in-out; }
+  .pickup-label  { animation: pickupFlash  8s infinite ease-in-out; }
+  @keyframes contextLoop {
+    0%, 3%    { width: 3%;  background-color: var(--zone-healthy); }
+    31%       {              background-color: var(--zone-healthy); }
+    46%       {              background-color: var(--zone-caution); }
+    56%       {              background-color: var(--zone-degraded); }
+    62.5%     { width: 50%; background-color: var(--zone-degraded); }
+    72.5%     { width: 50%; background-color: var(--zone-degraded); }
+    82.5%     { width: 3%;  background-color: var(--zone-healthy); }
+    100%      { width: 3%;  background-color: var(--zone-healthy); }
+  }
+  @keyframes handoffFlash {
+    0%, 58%    { opacity: 0; transform: translateX(-50%) translateY(4px); }
+    62%, 72%   { opacity: 1; transform: translateX(-50%) translateY(0); }
+    76%, 100%  { opacity: 0; transform: translateX(-50%) translateY(-3px); }
+  }
+  @keyframes clearFlash {
+    0%, 72%    { opacity: 0; transform: translateX(-50%) translateY(4px); }
+    76%, 84%   { opacity: 1; transform: translateX(-50%) translateY(0); }
+    87%, 100%  { opacity: 0; transform: translateX(-50%) translateY(-3px); }
+  }
+  @keyframes pickupFlash {
+    0%, 56%    { opacity: 1; transform: translateX(-50%) translateY(0); }
+    60%        { opacity: 0; transform: translateX(-50%) translateY(-3px); }
+    86%        { opacity: 0; transform: translateX(-50%) translateY(4px); }
+    90%, 100%  { opacity: 1; transform: translateX(-50%) translateY(0); }
+  }
+  .gauge-footnote {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.55;
+  }
+  .gauge-footnote a {
+    color: var(--muted);
+    text-decoration: underline;
+    text-decoration-color: var(--line);
+    text-underline-offset: 2px;
+  }
+  .gauge-footnote a:hover {
+    color: var(--accent);
+    text-decoration-color: var(--accent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .gauge-fill { animation: none; width: 3%; background-color: var(--zone-healthy); }
+    .gauge-action { animation: none; opacity: 0; }
+    .pickup-label { opacity: 1; transform: translateX(-50%) translateY(0); }
+  }
+
+  /* Structure section — minimal directory tree */
+  .structure-note {
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-top: 12px;
+    line-height: 1.55;
+  }
+  .structure-note strong { color: var(--fg); font-weight: 600; }
+  .structure-note code { font-size: 12px; }
+  /* Two flows — A/B lanes */
+  .flow {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 36px;
+  }
+  .lane {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 24px 24px 20px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+  }
+  .lane-title {
+    font-weight: 600;
+    font-size: 15px;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    letter-spacing: -0.01em;
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 11px;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .step {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+    padding: 10px 0;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .step + .step { border-top: 1px dashed var(--line); }
+  .num {
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--code-bg);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 1px;
+  }
+  .step-body { flex: 1; }
+  .step-body strong { font-weight: 600; }
+  .step-body .arrow {
+    color: var(--accent);
+    font-weight: 700;
+    margin: 0 4px;
+  }
+
+  .anatomy {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .anatomy .path {
+    font-family: "SF Mono", monospace;
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-bottom: 6px;
+    word-break: break-all;
+  }
+  pre {
+    background: var(--card);
+    border: 1px solid var(--line);
+    padding: 14px 16px;
+    border-radius: 8px;
+    overflow-x: auto;
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+  .sections {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .section-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 14px 14px 12px;
+  }
+  .section-card .name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent);
+    margin-bottom: 4px;
+  }
+  .section-card .desc {
+    font-size: 12.5px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .resolution {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 18px 22px;
+  }
+  .res-row {
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    gap: 18px;
+    padding: 12px 0;
+    align-items: flex-start;
+    font-size: 14px;
+  }
+  .res-row + .res-row { border-top: 1px dashed var(--line); }
+  .res-input { font-family: "SF Mono", monospace; font-size: 13px; color: var(--accent); }
+  .res-arrow { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  th, td {
+    text-align: left;
+    padding: 11px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  tr:last-child td { border-bottom: 0; }
+  th {
+    color: var(--muted);
+    font-weight: 500;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    background: var(--bg);
+  }
+  td.mode { color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .footer {
+    margin-top: 48px;
+    padding-top: 20px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .footer code { font-size: 12px; }
+  @media (max-width: 720px) {
+    body { padding: 32px 18px; }
+    .anatomy { grid-template-columns: 1fr; }
+    .res-row { grid-template-columns: 1fr; gap: 6px; }
+    .flow { grid-template-columns: 1fr; }
+    .compare { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+  <h1><code>/handoff</code> — how it works</h1>
+  <p class="sub">A structured, routable session-continuity skill for Claude Code.</p>
+
+  <div class="problem">
+    <strong>Problem:</strong> as context fills, accuracy drops — Claude forgets, blurs, hallucinates. Cleaning is mandatory: <code>/compact</code> loses nuance, <code>/clear</code> loses everything. <code>/handoff</code> keeps both: clean slate <em>+</em> structured continuity.
+  </div>
+
+  <div class="compare">
+    <div class="compare-pill">
+      <div class="compare-cmd"><code>/compact</code></div>
+      <div class="compare-desc">Lossy summary. Context drifts; nuance lost.</div>
+    </div>
+    <div class="compare-pill">
+      <div class="compare-cmd"><code>/clear</code></div>
+      <div class="compare-desc">Full reset. No carryover at all.</div>
+    </div>
+    <div class="compare-pill optimal">
+      <div class="compare-cmd"><code>/handoff</code></div>
+      <div class="compare-desc">Clean slate + structured continuity.</div>
+    </div>
+  </div>
+
+  <div class="flow">
+
+    <div class="lane">
+      <div class="lane-title"><span class="tag">A</span>Same project, fresh context</div>
+      <div class="step"><span class="num">1</span><div class="step-body"><code>/handoff</code> — writes the doc + appends ledger</div></div>
+      <div class="step"><span class="num">2</span><div class="step-body"><code>/clear</code> — context wipes</div></div>
+      <div class="step"><span class="num">3</span><div class="step-body">"pick up the handoff and continue" <span class="arrow">→</span> resolves by <strong>cwd</strong>, no path needed</div></div>
+    </div>
+
+    <div class="lane">
+      <div class="lane-title"><span class="tag">B</span>Sibling session, anywhere</div>
+      <div class="step"><span class="num">1</span><div class="step-body">Session A ran <code>/handoff</code> earlier</div></div>
+      <div class="step"><span class="num">2</span><div class="step-body">Open Session B in any cwd</div></div>
+      <div class="step"><span class="num">3</span><div class="step-body"><code>/handoff pickup auth flow</code> <span class="arrow">→</span> fuzzy match against the ledger</div></div>
+    </div>
+
+  </div>
+
+  <div class="gauge-card">
+    <div class="gauge-label">Context fill → /handoff loop</div>
+    <div class="gauge-bar">
+      <div class="gauge-fill"></div>
+    </div>
+    <div class="gauge-ticks">
+      <span class="gauge-tick">0%</span>
+      <span class="gauge-tick t50">50%</span>
+      <span class="gauge-tick">100%</span>
+    </div>
+    <div class="gauge-actions">
+      <span class="gauge-action handoff-label"><code>/handoff</code> &nbsp;writes the handoff</span>
+      <span class="gauge-action clear-label"><code>/clear</code> &nbsp;context flushed</span>
+      <span class="gauge-action pickup-label"><code>"pick up the handoff and continue"</code> &nbsp;next session resumes</span>
+    </div>
+    <div class="gauge-footnote">
+      At ~50% fill, accuracy begins to drift (<a href="https://arxiv.org/abs/2307.03172" target="_blank" rel="noopener">Liu 2023</a>, <a href="https://arxiv.org/abs/2404.06654" target="_blank" rel="noopener">RULER 2024</a>, <a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents" target="_blank" rel="noopener">Anthropic context engineering</a>). <code>/handoff</code> lets you flush before that happens — without losing continuity.
+    </div>
+  </div>
+
+  <h2>How it routes</h2>
+  <div class="resolution">
+    <div class="res-row">
+      <div>
+        <div class="res-input">/handoff</div>
+        <div class="res-arrow">write</div>
+      </div>
+      <div>Composes the 4 sections from current session context, writes the file, appends a ledger entry.</div>
+    </div>
+    <div class="res-row">
+      <div>
+        <div class="res-input">/handoff &lt;free text&gt;</div>
+        <div class="res-arrow">write (steered)</div>
+      </div>
+      <div>Same as above, but the free text steers composition — focus, audience, tone, or a slug override.</div>
+    </div>
+    <div class="res-row">
+      <div>
+        <div class="res-input">"pick up the handoff and continue"</div>
+        <div class="res-arrow">no arguments</div>
+      </div>
+      <div>Resolves by <strong>cwd</strong>. If you're in a git repo, the most recent open handoff for that repo wins. Zero typing.</div>
+    </div>
+    <div class="res-row">
+      <div>
+        <div class="res-input">/handoff pickup auth flow</div>
+        <div class="res-arrow">description provided</div>
+      </div>
+      <div>Fuzzy match across the ledger — tokens overlap with <code>project + slug + tags + summary</code>. Top hit wins if it dominates; otherwise lists the top 3.</div>
+    </div>
+    <div class="res-row">
+      <div>
+        <div class="res-input">/handoff list</div>
+        <div class="res-arrow">browse</div>
+      </div>
+      <div>Recent ledger entries as a table — id, project, status, summary.</div>
+    </div>
+  </div>
+
+  <h2>Structure</h2>
+<pre>~/.claude/handoffs/
+├── .ledger.json                     ← single global index
+├── web-app/
+│   ├── 2026-05-18-auth-flow-bug.md
+│   └── 2026-05-15-payment-rate-limit.md
+├── design-system/
+│   └── 2026-05-17-dark-mode-tokens.md
+└── marketing-site/
+    └── 2026-05-15-pricing-copy.md</pre>
+  <p class="structure-note">Ledger is <strong>global</strong> — one <code>.ledger.json</code> indexes every handoff across all projects. Files are <strong>per-project</strong> subfolders. This split is what lets <code>/handoff pickup</code> find a handoff from any cwd, regardless of which project you're in.</p>
+
+  <h2>What lives on disk</h2>
+  <div class="anatomy">
+    <div>
+      <div class="path">~/.claude/handoffs/web-app/2026-05-18-auth-flow-bug.md</div>
+<pre># Handoff: web-app — auth-flow-bug
+
+- Project: web-app
+- Date:    2026-05-18
+- Status:  open
+
+## Goal
+Diagnose and fix the redirect loop on
+post-login for SSO users.
+
+## Done
+- Reproduced loop in staging
+- Root cause: stale token cookie not
+  cleared before re-auth (auth/login.ts:84)
+- Patch shipped; unit test added
+
+## Open loops
+1. Add SSO integration test
+2. Audit other token-clearing paths
+
+## Gotchas & context
+- Loop only fires on stale-token + SSO;
+  password login was fine. Easy to miss.</pre>
+    </div>
+    <div>
+      <div class="path">~/.claude/handoffs/.ledger.json</div>
+<pre>{
+  "version": 1,
+  "handoffs": [
+    {
+      "id":       "web-app-2026-05-18-auth-flow-bug",
+      "path":     "web-app/2026-05-18-auth-flow-bug.md",
+      "project":  "web-app",
+      "slug":     "auth-flow-bug",
+      "summary":  "Fixed SSO redirect loop;
+                   open: integration test + audit",
+      "tags":     ["web-app", "auth", "sso"],
+      "cwd":      "/home/you/code/web-app",
+      "created":  "2026-05-18T15:32+0300",
+      "status":   "open",
+      "picked_up_at": null
+    }
+  ]
+}</pre>
+    </div>
+  </div>
+
+  <p class="footer">
+    Base directory: <code>~/.claude/handoffs/</code> (override with <code>$HANDOFFS_DIR</code>).
+    Ledger is the single source of truth, written atomically (<code>.tmp</code> + rename) so concurrent sessions don't corrupt it.
+    Handoffs are ephemeral per-session state — durable facts (READMEs, ADRs, long-lived references) belong elsewhere.
+  </p>
+
+</body>
+</html>
